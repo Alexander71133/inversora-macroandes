@@ -21,6 +21,8 @@ RUTA_CONTROL_OBRAS = (
     / "Inversora Macroandes"
     / "Control Obras.xlsx"
 )
+RUTA_INFORMES_OBRAS = RUTA_CONTROL_OBRAS.parent / "Informes de obras"
+RUTA_FACTURAS = RUTA_CONTROL_OBRAS.parent / "Facturas de compra"
 
 
 def _normalizar_encabezado(valor):
@@ -49,28 +51,83 @@ def _slug_obra(nombre_obra):
     return re.sub(r"[^a-z0-9]+", "-", texto.lower()).strip("-")
 
 
+def _resolver_ruta_adjunto(valor_ruta, raiz, nombre_obra, tipo_adjunto):
+    texto_ruta = str(valor_ruta).strip()
+    partes = [parte for parte in texto_ruta.replace("\\", "/").split("/") if parte]
+    ruta_relativa = Path(*partes)
+    if ruta_relativa.is_absolute() or ruta_relativa.drive or ".." in ruta_relativa.parts:
+        raise ValueError(
+            f"La ruta de {tipo_adjunto} de '{nombre_obra}' debe ser relativa a "
+            f"'{raiz.name}'."
+        )
+
+    raiz = raiz.resolve()
+    if (
+        ruta_relativa.parts
+        and _normalizar_encabezado(ruta_relativa.parts[0])
+        == _normalizar_encabezado(raiz.name)
+    ):
+        ruta_relativa = Path(*ruta_relativa.parts[1:])
+    if not ruta_relativa.parts:
+        raise ValueError(
+            f"La ruta de {tipo_adjunto} de '{nombre_obra}' debe indicar un archivo "
+            "o una subcarpeta."
+        )
+
+    ruta_candidata = raiz
+    for parte in ruta_relativa.parts:
+        ruta_candidata /= parte
+        if ruta_candidata.is_symlink():
+            raise ValueError(f"No se admiten enlaces simbólicos en: {ruta_candidata}")
+
+    ruta_resuelta = ruta_candidata.resolve()
+    try:
+        ruta_resuelta.relative_to(raiz)
+    except ValueError as error:
+        raise ValueError(
+            f"La ruta de {tipo_adjunto} de '{nombre_obra}' está fuera de "
+            f"'{raiz.name}'."
+        ) from error
+    return ruta_resuelta
+
+
 def _copiar_archivos_obra(valor_carpeta, nombre_obra):
     if valor_carpeta is None or pd.isna(valor_carpeta) or not str(valor_carpeta).strip():
         return []
 
-    carpeta_relativa = Path(*str(valor_carpeta).strip().replace("\\", "/").split("/"))
-    if carpeta_relativa.is_absolute() or ".." in carpeta_relativa.parts:
-        raise ValueError(
-            f"La ruta de archivos de '{nombre_obra}' debe ser relativa a Dropbox."
-        )
-
-    raiz_dropbox = RUTA_CONTROL_OBRAS.parent.resolve()
-    carpeta_origen = (raiz_dropbox / carpeta_relativa).resolve()
-    try:
-        carpeta_origen.relative_to(raiz_dropbox)
-    except ValueError as error:
-        raise ValueError(
-            f"La ruta de archivos de '{nombre_obra}' está fuera de la carpeta de Dropbox."
-        ) from error
+    carpeta_origen = _resolver_ruta_adjunto(
+        valor_carpeta,
+        RUTA_INFORMES_OBRAS,
+        nombre_obra,
+        "archivos de obra",
+    )
     if not carpeta_origen.is_dir():
-        raise FileNotFoundError(
-            f"No existe la carpeta de archivos de '{nombre_obra}': {carpeta_origen}"
-        )
+        coincidencias = []
+        if RUTA_INFORMES_OBRAS.is_dir():
+            coincidencias = [
+                carpeta
+                for carpeta in RUTA_INFORMES_OBRAS.iterdir()
+                if carpeta.is_dir()
+                and _normalizar_encabezado(carpeta.name)
+                == _normalizar_encabezado(nombre_obra)
+            ]
+        if len(coincidencias) == 1:
+            carpeta_origen = _resolver_ruta_adjunto(
+                coincidencias[0].name,
+                RUTA_INFORMES_OBRAS,
+                nombre_obra,
+                "archivos de obra",
+            )
+            print(
+                f"AVISO: la ruta de archivos de '{nombre_obra}' no existe; "
+                f"se usará la carpeta con el nombre de la obra: {carpeta_origen}"
+            )
+        else:
+            print(
+                f"AVISO: no se encontró la carpeta de archivos de '{nombre_obra}': "
+                f"{carpeta_origen}"
+            )
+            return []
 
     extensiones_admitidas = {
         ".csv", ".doc", ".docx", ".gif", ".jpeg", ".jpg",
@@ -126,28 +183,13 @@ def _copiar_archivos_transaccion(valor_ruta, nombre_obra, raiz_origen):
     if not tiene_separador and not tiene_extension:
         return []
 
-    ruta_relativa = Path(
-        *texto_ruta.replace("\\", "/").split("/")
-    )
-    if ruta_relativa.is_absolute() or ".." in ruta_relativa.parts:
-        raise ValueError(
-            f"La ruta de la factura de '{nombre_obra}' debe ser relativa a Dropbox."
-        )
-
     raiz_origen = raiz_origen.resolve()
-    ruta_candidata = raiz_origen
-    for parte in ruta_relativa.parts:
-        ruta_candidata /= parte
-        if ruta_candidata.is_symlink():
-            raise ValueError(f"No se admiten enlaces simbólicos en: {ruta_candidata}")
-
-    archivo_origen = ruta_candidata.resolve()
-    try:
-        archivo_origen.relative_to(raiz_origen)
-    except ValueError as error:
-        raise ValueError(
-            f"La factura de '{nombre_obra}' está fuera de la carpeta de Dropbox."
-        ) from error
+    archivo_origen = _resolver_ruta_adjunto(
+        texto_ruta,
+        raiz_origen,
+        nombre_obra,
+        "factura",
+    )
 
     extensiones_admitidas = {
         ".csv", ".doc", ".docx", ".gif", ".jpeg", ".jpg",
@@ -556,7 +598,7 @@ def obtener_datos_transacciones(estados_obras=None):
         facturas = _copiar_archivos_transaccion(
             fila.get(columnas["factura"]),
             obra,
-            ruta_excel.parent,
+            RUTA_FACTURAS,
         )
         for factura in facturas:
             datos_obra["facturas"][factura["ruta"]] = factura

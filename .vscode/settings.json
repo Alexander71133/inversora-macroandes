@@ -1,4 +1,7 @@
 {
+    "files.associations": {
+        "Actualizacion": "shellscript"
+    },
     "python-envs.pythonProjects": [
         {
             "path": ".",

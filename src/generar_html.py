@@ -587,6 +587,15 @@ def generar_dashboard():
             }})[caracter]);
         }}
 
+        const comparadorArchivos = new Intl.Collator('es', {{
+            numeric: true,
+            sensitivity: 'base',
+        }});
+
+        function compararNombresArchivos(a, b) {{
+            return comparadorArchivos.compare(a.nombre, b.nombre);
+        }}
+
         function renderizarTransacciones() {{
             const consulta = busquedaTransacciones.value.trim().toLocaleLowerCase('es');
             const obras = datosTransacciones.filter((datos) => {{
@@ -693,8 +702,12 @@ def generar_dashboard():
             document.getElementById('files-dialog-type').textContent = tipo;
             document.getElementById('files-dialog-title').textContent = `${{tipo}} · ${{obra}}`;
             document.getElementById('files-dialog-count').textContent = `${{archivos.length}} archivos vinculados a esta obra`;
-            const imagenes = archivos.filter((archivo) => archivo.tipo === 'imagen');
-            const documentos = archivos.filter((archivo) => archivo.tipo !== 'imagen');
+            const imagenes = archivos
+                .filter((archivo) => archivo.tipo === 'imagen')
+                .sort(compararNombresArchivos);
+            const documentos = archivos
+                .filter((archivo) => archivo.tipo !== 'imagen')
+                .sort(compararNombresArchivos);
             const vistaDocumentos = documentos.map((archivo) => {{
                 const extension = archivo.nombre.split('.').pop() || 'archivo';
                 return `<a class="files-document" href="${{escaparHTML(rutaBaseArchivos + archivo.ruta)}}" target="_blank" rel="noopener noreferrer">
